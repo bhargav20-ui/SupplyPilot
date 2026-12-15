@@ -39,9 +39,23 @@ def validate_datasets(sales: list[dict], inventory: list[dict], suppliers: list[
         "suppliers": (suppliers, {"supplier", "sku", "unit_cost", "lead_time_days", "on_time_rate", "quality_rate", "capacity_units", "min_order_qty"}),
     }
     for label, (rows, columns) in required.items():
-        missing = columns - set(rows[0].keys())
-        if missing:
-            raise DataValidationError(f"{label.title()} data is missing columns: {', '.join(sorted(missing))}.")
+        for index, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise DataValidationError(f"{label.title()} row {index} must be an object.")
+            missing = columns - row.keys()
+            if missing:
+                raise DataValidationError(f"{label.title()} data is missing columns: {', '.join(sorted(missing))} (row {index}).")
+            for key in columns & {"sku", "supplier"}:
+                if not isinstance(row[key], str) or not row[key].strip():
+                    raise DataValidationError(f"{label.title()} row {index} needs a valid {key.upper()}.")
+
+    for label, rows, keys in (("inventory", inventory, ("sku",)), ("supplier", suppliers, ("sku", "supplier"))):
+        seen = set()
+        for row in rows:
+            identity = tuple(row[key].strip() for key in keys)
+            if identity in seen:
+                raise DataValidationError(f"Duplicate {label} entry for {' / '.join(identity)}.")
+            seen.add(identity)
     for row in sales:
         _date(row.get("date"))
         if not str(row.get("sku", "")).strip():
@@ -268,12 +282,19 @@ def build_procurement_plan(exposure: list[dict], ranked_suppliers: list[dict]) -
 def validate_procurement_plan(plan: dict, ranked_suppliers: list[dict]) -> list[str]:
     issues = []
     supplier_map = {(item["sku"], item["supplier"]): item for item in ranked_suppliers}
+    allocated = defaultdict(int)
     for order in plan.get("orders", []):
         supplier = supplier_map.get((order["sku"], order["supplier"]))
         if not supplier:
             issues.append(f"{order['sku']}: selected supplier is not present in the supplier dataset.")
             continue
-        if order["quantity"] <= 0 or order["quantity"] > supplier["capacity_units"]:
+        key = (order["sku"], order["supplier"])
+        quantity = order["quantity"]
+        if type(quantity) is not int or quantity <= 0:
+            issues.append(f"{order['sku']}: order quantity must be a positive integer.")
+            continue
+        allocated[key] += quantity
+        if allocated[key] > supplier["capacity_units"]:
             issues.append(f"{order['sku']}: order quantity violates the supplier capacity constraint.")
         if order["quantity"] < supplier["min_order_qty"] or order["quantity"] % supplier["min_order_qty"] != 0:
             issues.append(f"{order['sku']}: order quantity violates the supplier minimum-order multiple.")
