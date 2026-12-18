@@ -76,7 +76,10 @@ def validate_datasets(sales: list[dict], inventory: list[dict], suppliers: list[
             raise DataValidationError("Every supplier row must include supplier and SKU.")
         for field in ("unit_cost", "lead_time_days", "capacity_units"):
             _number(row.get(field), field)
-        _number(row.get("min_order_qty"), "min_order_qty", minimum=1)
+        for key, lower in (("min_order_qty", 1), ("capacity_units", 0)):
+            units = _number(row.get(key), key, minimum=lower)
+            if isinstance(row.get(key), bool) or not units.is_integer():
+                raise DataValidationError(f"'{key}' must be a whole number of units.")
         for field in ("on_time_rate", "quality_rate"):
             rate = _number(row.get(field), field)
             if rate > 100:
